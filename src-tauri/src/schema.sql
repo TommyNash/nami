@@ -215,6 +215,18 @@ CREATE TABLE IF NOT EXISTS metric_series (
 CREATE INDEX IF NOT EXISTS idx_metric_series_players
   ON metric_series(series_name, game_id, point_x);
 
+-- Контентные акции из promo_intervals ответа метрик. Один снимок на акцию.
+CREATE TABLE IF NOT EXISTS game_promos (
+  game_id TEXT NOT NULL,
+  promo_id INTEGER NOT NULL,
+  promo_type TEXT,
+  title TEXT,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  captured_at INTEGER NOT NULL,
+  PRIMARY KEY (game_id, promo_id)
+);
+
 CREATE TABLE IF NOT EXISTS purchase_metrics (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   game_id TEXT NOT NULL,

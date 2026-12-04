@@ -109,8 +109,17 @@ function periodPoints(grouped, name, bounds) {
     .map(([, v]) => v);
 }
 
+/** Нулевые дни без покрытия на краях ряда — не наблюдения, обрезаем. */
+function trimZeroRuns(vals) {
+  let lo = 0;
+  let hi = vals.length;
+  while (lo < hi && !(vals[lo] > 0)) lo += 1;
+  while (hi > lo && !(vals[hi - 1] > 0)) hi -= 1;
+  return vals.slice(lo, hi);
+}
+
 function periodAgg(grouped, name, bounds, mode) {
-  const vals = periodPoints(grouped, name, bounds);
+  const vals = trimZeroRuns(periodPoints(grouped, name, bounds));
   if (!vals.length) return null;
   if (mode === 'last') return vals[vals.length - 1];
   if (mode === 'sum') return vals.reduce((s, v) => s + v, 0);
@@ -137,7 +146,7 @@ function periodSnapshot(details) {
 }
 
 function seriesDeltaPct(grouped, name, bounds) {
-  const vals = periodPoints(grouped, name, bounds);
+  const vals = trimZeroRuns(periodPoints(grouped, name, bounds));
   if (vals.length < 4) return null;
   const third = Math.max(1, Math.floor(vals.length / 3));
   const head = vals.slice(0, third);
@@ -164,7 +173,7 @@ function fmtDelta(pct, { suffix = '%', compare = T('workspace.delta.sinceStart')
 }
 
 function seriesDeltaAbs(grouped, name, bounds) {
-  const vals = periodPoints(grouped, name, bounds);
+  const vals = trimZeroRuns(periodPoints(grouped, name, bounds));
   if (vals.length < 2) return null;
   return vals[vals.length - 1] - vals[0];
 }

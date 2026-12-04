@@ -366,12 +366,14 @@ async function renderWorkspaceOverview(body, details, period) {
         tipNote: false,
         showAvg: summaryChart,
         avgToggle: true,
+        showZero: true,
         height: summaryChart ? 340 : undefined,
         legendHost: document.getElementById('wsChartLegend'),
         colors:
           active.id === 'revenue'
             ? ['#3dd68c', '#5b8def', '#e3a93a']
-            : [chartLayer.color, '#5b8def', '#e3a93a']
+            : [chartLayer.color, '#5b8def', '#e3a93a'],
+        promos: details.promos || []
       });
       const game = details.game || {};
       placeChartExport(

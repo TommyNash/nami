@@ -29,10 +29,12 @@ window.FoundersCharts.line = function(container, seriesList, opts = {}) {
     const weekendToggle = opts.weekendToggle !== false;
     let showAvg = opts.showAvg === true;
     let showWeekend = opts.showWeekend === true;
+    let showZero = opts.showZero !== false;
     let showTrend = opts.trend === true;
     const smooth = opts.smooth !== false;
     const showDots = opts.dots === true;
     const tipNote = opts.tipNote === true;
+    const promos = Array.isArray(opts.promos) ? opts.promos : [];
     const brushEnabled = opts.brush !== false;
     const toolsHost = opts.toolsHost || null;
 
@@ -144,6 +146,60 @@ window.FoundersCharts.line = function(container, seriesList, opts = {}) {
       brush = { minX: a, maxX: b };
     }
 
+    function utcDayStart(ms) {
+      const d = new Date(ms);
+      return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+    }
+
+    // Полоса акции обрезается видимым окном оси. Подсказка смотрит на календарный день точки:
+    // у Яндекса точка дня стоит в 09:00, а акция может начаться позже в тот же день.
+    function promoSlices(minX, maxX) {
+      return promos
+        .map((p) => {
+          const start = Number(p.start);
+          const end = Number(p.end);
+          if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+          const x1 = Math.max(minX, start);
+          const x2 = Math.min(maxX, end);
+          if (!(x2 > x1)) return null;
+          return {
+            id: p.id,
+            type: String(p.type || ''),
+            title: String(p.title || ''),
+            start,
+            end,
+            x1,
+            x2
+          };
+        })
+        .filter(Boolean);
+    }
+
+    function promoHitsDay(x, promo) {
+      const start = Number(promo.start);
+      const end = Number(promo.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
+      const day = utcDayStart(Number(x));
+      return end > day && start < day + 86400000;
+    }
+
+    function promoCaption(promo) {
+      const id = promo.id;
+      if (promo.type === 'content') return T('charts.promoContent', { id });
+      return T('charts.promoGeneric', { id });
+    }
+
+    function promoRects(list, xOf, y, h) {
+      return list
+        .map((b) => {
+          const a = xOf(b.x1);
+          const c = xOf(b.x2);
+          const w = Math.max(1, c - a);
+          return `<rect class="chart-promo-band" x="${a.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${h}" />`;
+        })
+        .join('');
+    }
+
     function yDomain(side) {
       const ys = (seriesList || [])
         .flatMap((s, idx) => (axes[idx] === side ? seriesPoints(idx) : []))
@@ -252,6 +308,21 @@ window.FoundersCharts.line = function(container, seriesList, opts = {}) {
               })
               .join('')
           : '';
+      const promoHtml = dateAxis
+        ? promoRects(promoSlices(minX, maxX), sx, pad.t, height - pad.t - pad.b)
+        : '';
+
+      const zeroBands = showZero && dateAxis ? zeroGapBands(seriesList, minX, maxX) : [];
+      const zeroHtml = zeroBands
+        .map((b) => {
+          const x1 = sx(b.x1);
+          const x2 = sx(b.x2);
+          const w = Math.max(1, x2 - x1);
+          return `<rect class="chart-zero-band" x="${x1.toFixed(1)}" y="${pad.t}" width="${w.toFixed(
+            1
+          )}" height="${height - pad.t - pad.b}" />`;
+        })
+        .join('');
 
       const paths = seriesList
         .map((series, idx) => {
@@ -349,14 +420,39 @@ window.FoundersCharts.line = function(container, seriesList, opts = {}) {
             deltaPct: item.deltaPct
           })
         );
-        const tipW = tipPreferredWidth(rows.length, width);
+        const band = zeroBands.find((b) => tipX >= b.x1 && tipX <= b.x2);
+        const hitPromos = promos.filter((p) => promoHitsDay(nx, p));
+        const tipW = Math.max(
+          tipPreferredWidth(rows.length + (band ? 1 : 0) + hitPromos.length, width),
+          hitPromos.length ? 280 : 0
+        );
+        const anomalyHtml = band
+          ? tipRowHtml({
+              color: '#ef4444',
+              name: T('charts.zeroGapTip'),
+              value: `${formatTooltipDate(band.x1)} – ${formatTooltipDate(band.x2)}`
+            })
+          : '';
         const cursorX = tipPointer && Number.isFinite(tipPointer.x) ? tipPointer.x : sx(nx) + 12;
         const cursorY = tipPointer && Number.isFinite(tipPointer.y) ? tipPointer.y : pad.t + 12;
+        const headerHtml = band
+          ? `<div class="chart-tooltip-date is-anomaly">${escapeHtml(T('charts.zeroGapStatus'))}</div>`
+          : `<div class="chart-tooltip-date">${escapeHtml(formatTooltipDate(nx))}</div>`;
         tipHtml = `<div class="chart-tooltip is-follow" style="left:${cursorX + 14}px;top:${
           cursorY + 12
         }px;width:${tipW}px" data-anchor-x="${cursorX.toFixed(1)}">
-          <div class="chart-tooltip-date">${escapeHtml(formatTooltipDate(nx))}</div>
+          ${headerHtml}
           ${rows.join('')}
+          ${anomalyHtml}
+          ${hitPromos
+            .map((p) => {
+              const title = p.title.trim();
+              return `<div class="chart-tooltip-promo">
+                <div class="chart-tooltip-promo-kind">${escapeHtml(promoCaption(p))}</div>
+                ${title ? `<div class="chart-tooltip-promo-title">${escapeHtml(title)}</div>` : ''}
+              </div>`;
+            })
+            .join('')}
           ${
             tipNote
               ? `<div class="tip-note">${icon('info')} ${T('charts.tip.changeVsPrevDay')}</div>`
@@ -497,10 +593,29 @@ window.FoundersCharts.line = function(container, seriesList, opts = {}) {
                 })
                 .join('')
             : '';
+        const navZero =
+          showZero && looksLikeDateAxis(full.minX, full.maxX)
+            ? zeroGapBands(seriesList, full.minX, full.maxX)
+                .map((b) => {
+                  const bx1 = nx(b.x1);
+                  const bx2 = nx(b.x2);
+                  return `<rect class="chart-zero-band" x="${bx1.toFixed(1)}" y="2" width="${Math.max(
+                    1,
+                    bx2 - bx1
+                  ).toFixed(1)}" height="${navH - 4}" opacity="0.7" />`;
+                })
+                .join('')
+            : '';
         brushHtml = `<div class="chart-brush" style="height:${navH}px">
           <svg class="chart-brush-svg" viewBox="0 0 ${width} ${navH}" width="100%" height="${navH}">
             <rect x="${pad.l}" y="2" width="${width - pad.l - pad.r}" height="${navH - 4}" rx="6" fill="#141414" stroke="#2a2a2a" />
             ${navWeekend}
+            ${
+              looksLikeDateAxis(full.minX, full.maxX)
+                ? promoRects(promoSlices(full.minX, full.maxX), nx, 2, navH - 4)
+                : ''
+            }
+            ${navZero}
             ${navPaths}
             <rect class="chart-brush-mask" x="${pad.l}" y="2" width="${leftW}" height="${navH - 4}" fill="rgba(0,0,0,0.45)" />
             <rect class="chart-brush-mask" x="${x2}" y="2" width="${rightW}" height="${navH - 4}" fill="rgba(0,0,0,0.45)" />
@@ -520,7 +635,9 @@ window.FoundersCharts.line = function(container, seriesList, opts = {}) {
       container.innerHTML = `
         <div class="chart-wrap interactive chart-animate ${keepDrawn ? 'is-drawn' : ''}">
           <svg class="chart-main-svg" viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img">
+            ${promoHtml}
             ${weekendHtml}
+            ${zeroHtml}
             ${gridLeft}
             ${gridRight}
             <line x1="${pad.l}" y1="${height - pad.b}" x2="${width - pad.r}" y2="${height - pad.b}" stroke="#2a2a2a" />

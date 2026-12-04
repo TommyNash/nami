@@ -167,13 +167,29 @@ function animateCounters(root, { stagger = 55, enabled = true } = {}) {
   });
 }
 
+/**
+ * Ноль здесь — дыра среза, а не измерение.
+ * Покупки, CTR и рейтинг региона нулём не бывают «дырой»: ноль показов при живой игре — бывает.
+ */
+function seriesZeroIsGap(name) {
+  return (
+    name === 'players: Всего' || // i18n-ignore
+    name === 'play_time: Всего' || // i18n-ignore
+    name === 'ctr_icon_my_games: Показы' || // i18n-ignore
+    name === 'ctr_icon_wo_my_games: Показы' || // i18n-ignore
+    name === 'ctr_cover: Показы' // i18n-ignore
+  );
+}
+
 function pickSeries(grouped, prefer) {
   const entries = Object.entries(grouped || {});
   if (!entries.length) return [];
   const preferred = prefer
     .map((name) => entries.find(([k]) => k === name || k.endsWith(`: ${name}`) || k.startsWith(`${name}:`)))
     .filter(Boolean);
-  if (preferred.length) return preferred.map(([name, data]) => ({ name, data }));
+  if (preferred.length) {
+    return preferred.map(([name, data]) => ({ name, data, zeroGap: seriesZeroIsGap(name) }));
+  }
   // fallback: Всего / Россия
   const scored = entries
     .map(([name, data]) => ({
@@ -182,7 +198,7 @@ function pickSeries(grouped, prefer) {
       score: /Всего|Россия|СНГ/i.test(name) ? 2 : /Новые|Категория/i.test(name) ? 0 : 1 // i18n-ignore
     }))
     .sort((a, b) => b.score - a.score);
-  return scored.slice(0, 4).map(({ name, data }) => ({ name, data }));
+  return scored.slice(0, 4).map(({ name, data }) => ({ name, data, zeroGap: seriesZeroIsGap(name) }));
 }
 
 /** Все ряды с префиксом slug (без «Категория …», если есть основные). */
@@ -195,10 +211,16 @@ function pickSeriesPrefix(grouped, prefix, preferEnds) {
     const preferred = preferEnds
       .map((end) => entries.find(([k]) => k === `${prefix}: ${end}` || k.endsWith(`: ${end}`)))
       .filter(Boolean);
-    if (preferred.length) return preferred.map(([name, data]) => ({ name, data }));
+    if (preferred.length) {
+      return preferred.map(([name, data]) => ({ name, data, zeroGap: seriesZeroIsGap(name) }));
+    }
   }
   const main = entries.filter(([k]) => !/Категория/i.test(k)); // i18n-ignore
-  return (main.length ? main : entries).map(([name, data]) => ({ name, data }));
+  return (main.length ? main : entries).map(([name, data]) => ({
+    name,
+    data,
+    zeroGap: seriesZeroIsGap(name)
+  }));
 }
 
 function formatMonthLabel(ym) {

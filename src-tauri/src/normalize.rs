@@ -542,10 +542,61 @@ fn normalize_game_card(
     Ok(true)
 }
 
+fn rfc3339_ms(v: Option<&Value>) -> Option<i64> {
+    let s = v?.as_str()?;
+    chrono::DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|dt| dt.timestamp_millis())
+}
+
+/// `promo_intervals` в том же ответе, что и ряд: когда шла контентная акция.
+fn upsert_promos(conn: &Connection, game_id: &str, body: &Value, captured: i64) -> AppResult<()> {
+    let Some(items) = body
+        .get("promo_intervals")
+        .and_then(|p| p.get("items"))
+        .and_then(|v| v.as_array())
+    else {
+        return Ok(());
+    };
+    for item in items {
+        let Some(obj) = item.as_object() else { continue };
+        let Some(promo_id) = obj.get("promo_id").and_then(|v| v.as_i64()) else {
+            continue;
+        };
+        let Some(start_ms) = rfc3339_ms(obj.get("start_time")) else {
+            continue;
+        };
+        let Some(end_ms) = rfc3339_ms(obj.get("end_time").or_else(|| obj.get("elapsed_end_time")))
+        else {
+            continue;
+        };
+        if end_ms <= start_ms {
+            continue;
+        }
+        let promo_type = obj.get("promo_type").and_then(|v| v.as_str()).unwrap_or("");
+        let title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        conn.execute(
+            "INSERT INTO game_promos (
+               game_id, promo_id, promo_type, title, start_ms, end_ms, captured_at
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(game_id, promo_id) DO UPDATE SET
+               promo_type = excluded.promo_type,
+               title = excluded.title,
+               start_ms = excluded.start_ms,
+               end_ms = excluded.end_ms,
+               captured_at = excluded.captured_at
+             WHERE excluded.captured_at >= game_promos.captured_at",
+            rusqlite::params![game_id, promo_id, promo_type, title, start_ms, end_ms, captured],
+        )?;
+    }
+    Ok(())
+}
+
 /// `/console/api/metrics-engine/analytics/data` → metric_series.
 ///
 /// Именно эти ряды рисуют графики в карточке игры и вкладку «Метрики».
 /// Без них слой «Доход» показывал «Нет ряда для слоя».
+/// Тот же ответ несёт `promo_intervals` — промежутки контентных акций.
 fn normalize_series(
     conn: &Connection,
     game_id: &str,
@@ -572,6 +623,8 @@ fn normalize_series(
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
         });
+
+    upsert_promos(conn, game_id, body, captured)?;
 
     let series = body
         .get("options")
@@ -977,7 +1030,8 @@ fn is_ignored_pathname(pathname: &str) -> bool {
 /// 2 — analytics/data → metric_series, in-app/data → purchase_metrics,
 ///     отзывы → game_ratings/game_reviews, покупки → game_purchases
 /// 3 — accounts из applications.owner + games.owner_id
-pub const NORMALIZER_VERSION: i64 = 3;
+/// 4 — promo_intervals из analytics/data → game_promos
+pub const NORMALIZER_VERSION: i64 = 4;
 
 /// Нормализует пачку только что принятых ответов.
 pub fn normalize_ids(conn: &Connection, ids: &[i64]) -> AppResult<i64> {
@@ -1224,5 +1278,77 @@ mod tests {
             .unwrap();
         assert_eq!(acc_title, "Demo Studio");
         assert_eq!(acc_login, "demo");
+    }
+
+    #[test]
+    fn analytics_promo_intervals_are_stored() {
+        let conn = mem();
+        let body = r#"{
+          "options": {"series": [{"name": "Всего", "data": [{"x": 1764000000000, "y": 1}]}]},
+          "promo_intervals": {"items": [{
+            "promo_id": 23553,
+            "promo_type": "content",
+            "title": "Тёмный дуэт",
+            "start_time": "2026-11-26T10:00:00+00:00",
+            "end_time": "2026-12-03T20:59:00+00:00"
+          }]}
+        }"#;
+        let id = raw(
+            &conn,
+            "/console/api/metrics-engine/analytics/data",
+            "",
+            Some("423319"),
+            body,
+        );
+        assert!(normalize_row(&conn, id).unwrap());
+
+        let (pid, kind, title, start, end): (i64, String, String, i64, i64) = conn
+            .query_row(
+                "SELECT promo_id, promo_type, title, start_ms, end_ms FROM game_promos WHERE game_id='423319'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(pid, 23553);
+        assert_eq!(kind, "content");
+        assert_eq!(title, "Тёмный дуэт");
+        assert!(end > start);
+
+        let older = r#"{
+          "options": {"series": [{"name": "Всего", "data": [{"x": 1764000000000, "y": 2}]}]},
+          "promo_intervals": {"items": [{
+            "promo_id": 23553,
+            "promo_type": "content",
+            "title": "старое название",
+            "start_time": "2026-11-01T10:00:00+00:00",
+            "end_time": "2026-11-02T20:59:00+00:00"
+          }]}
+        }"#;
+        conn.execute(
+            "UPDATE raw_responses SET captured_at = 1 WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+        let older_id = raw(
+            &conn,
+            "/console/api/metrics-engine/analytics/data",
+            "",
+            Some("423319"),
+            older,
+        );
+        conn.execute(
+            "UPDATE raw_responses SET captured_at = 1 WHERE id = ?1",
+            [older_id],
+        )
+        .unwrap();
+        assert!(normalize_row(&conn, older_id).unwrap());
+        let kept: String = conn
+            .query_row(
+                "SELECT title FROM game_promos WHERE game_id='423319' AND promo_id=23553",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "Тёмный дуэт");
     }
 }

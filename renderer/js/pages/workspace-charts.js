@@ -18,6 +18,7 @@ function paintMetricChart(el, seriesRaw, chart, chartOpts) {
     dots: false,
     showAvg: false,
     avgToggle: true,
+    showZero: true,
     analysis: false,
     trend: false,
     trendWindow: 7,
@@ -96,7 +97,8 @@ function paintExtraCharts(sectionId, grouped, details, period) {
         period,
         metric: chart.title,
         series
-      })
+      }),
+      promos: (details && details.promos) || []
     });
   });
 }

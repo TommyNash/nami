@@ -684,6 +684,13 @@
   pointer-events: none;
 }
 
+.chart-zero-band {
+  fill: rgba(239, 68, 68, 0.18);
+  stroke: rgba(239, 68, 68, 0.4);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
 .report-bottom-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }

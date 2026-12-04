@@ -92,6 +92,36 @@
   font-weight: 600;
 }
 
+.chart-tooltip-date.is-anomaly {
+  color: #ef4444;
+}
+
+.chart-promo-band {
+  fill: rgba(124, 78, 176, 0.34);
+  stroke: none;
+  pointer-events: none;
+}
+
+.chart-tooltip-promo {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.chart-tooltip-promo-kind,
+.chart-tooltip-promo-title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.chart-tooltip-promo-title {
+  margin-top: 2px;
+  font-weight: 600;
+  white-space: normal;
+}
+
 .chart-tooltip i {
   display: inline-block;
   width: 8px;

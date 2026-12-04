@@ -23,7 +23,20 @@ pub(super) fn earnings_for_game(conn: &Connection, game_id: &str, period: &str) 
     let bounds = period_bounds(period);
     let all = load_earnings(conn)?;
     let game_rows: Vec<_> = all.into_iter().filter(|r| r.0 == game_id).collect();
-    let mut selected = select_earnings(&game_rows, period, &bounds);
+    let mut selected = if period.starts_with("r:") {
+        game_rows
+            .iter()
+            .filter(|r| {
+                super::earn_span_days(&r.1, &r.2) <= 1
+                    && r.1 >= bounds.from_day
+                    && r.1 <= bounds.to_day
+                    && r.3.map(|v| v.abs() > 1e-9).unwrap_or(false)
+            })
+            .cloned()
+            .collect()
+    } else {
+        select_earnings(&game_rows, period, &bounds)
+    };
     selected.sort_by(|a, b| b.1.cmp(&a.1));
     Ok(selected
         .into_iter()
@@ -293,6 +306,26 @@ pub fn game_details(conn: &Connection, game_id: &str, period: &str) -> AppResult
 
     let earnings = earnings_for_game(conn, game_id, period)?;
 
+    let mut promo_stmt = conn.prepare(
+        "SELECT promo_id, COALESCE(promo_type, ''), COALESCE(title, ''), start_ms, end_ms
+         FROM game_promos
+         WHERE game_id = ?1
+           AND (?2 = 1 OR (end_ms >= ?3 AND start_ms <= ?4))
+         ORDER BY start_ms",
+    )?;
+    let promos: Vec<Value> = promo_stmt
+        .query_map(params![game_id, chart_all, from_ts, to_ts], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "type": r.get::<_, String>(1)?,
+                "title": r.get::<_, String>(2)?,
+                "start": r.get::<_, i64>(3)?,
+                "end": r.get::<_, i64>(4)?
+            }))
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+
     Ok(Some(json!({
         "game": game,
         "period": period,
@@ -308,7 +341,8 @@ pub fn game_details(conn: &Connection, game_id: &str, period: &str) -> AppResult
         "purchases": purchases,
         "earnings": earnings,
         "seriesGrouped": series_grouped,
-        "purchaseMetrics": purchase_metrics
+        "purchaseMetrics": purchase_metrics,
+        "promos": promos
     })))
 }
 

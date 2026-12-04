@@ -328,3 +328,71 @@
         }
         assert!(rest.as_millis() < 250, "четыре периода заняли {rest:?}");
     }
+
+    #[test]
+    fn open_month_total_uses_partial_bucket() {
+        let conn = mem();
+        let end = fa_core::today();
+        let from = chrono::NaiveDate::from_ymd_opt(end.year(), end.month(), 1).unwrap();
+        let from_s = from.format("%Y-%m-%d").to_string();
+        let to_s = end.format("%Y-%m-%d").to_string();
+        conn.execute(
+            "INSERT INTO games(id, title, status, first_seen_at, last_seen_at)
+             VALUES('g','Game','published',0,0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO game_earnings(
+               game_id, period_from, period_to, observation_day, captured_at, earn
+             ) VALUES('g', ?1, ?2, ?2, 1, 129.87)",
+            rusqlite::params![from_s, to_s],
+        )
+        .unwrap();
+        let list = list_games(&conn, "month", None).unwrap();
+        let earn = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|g| g.get("period_earn").and_then(|v| v.as_f64()))
+            .unwrap_or(0.0);
+        assert!(
+            (earn - 129.87).abs() < 0.01,
+            "незакрытый месяц должен взять уже посчитанный срез, а не 0: {earn}"
+        );
+    }
+
+    #[test]
+    fn custom_range_sums_days_not_the_whole_month() {
+        let conn = mem();
+        conn.execute(
+            "INSERT INTO games(id, title, status, first_seen_at, last_seen_at)
+             VALUES('g','Game','published',0,0)",
+            [],
+        )
+        .unwrap();
+        let insert = |from: &str, to: &str, earn: f64| {
+            conn.execute(
+                "INSERT INTO game_earnings(
+                   game_id, period_from, period_to, observation_day, captured_at, earn
+                 ) VALUES('g', ?1, ?2, ?2, 1, ?3)",
+                rusqlite::params![from, to, earn],
+            )
+            .unwrap();
+        };
+        insert("2026-11-01", "2026-11-30", 300.0);
+        insert("2026-11-11", "2026-11-11", 10.0);
+        insert("2026-11-12", "2026-11-12", 20.0);
+        insert("2026-11-20", "2026-11-20", 99.0);
+        let list = list_games(&conn, "r:2026-11-11:2026-11-19", None).unwrap();
+        let earn = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|g| g.get("period_earn").and_then(|v| v.as_f64()))
+            .unwrap_or(0.0);
+        assert!(
+            (earn - 30.0).abs() < 0.01,
+            "промежуток должен сложить свои дни, а не месяц: {earn}"
+        );
+    }

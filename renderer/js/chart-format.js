@@ -266,6 +266,45 @@ function weekendBands(minX, maxX) {
   return bands.filter((b) => b.x2 > b.x1);
 }
 
+/**
+ * Полосы, где ряд записан нулём, хотя это не измерение.
+ * Участвуют только ряды с `zeroGap`: суммарные игроки и время игры, показы CTR.
+ * Ноль покупок, самого CTR и рейтинга региона — обычное значение, не дыра.
+ */
+function zeroGapBands(seriesList, minX, maxX) {
+  const DAY = 86400000;
+  if (!looksLikeDateAxis(minX, maxX)) return [];
+  const watched = (seriesList || []).filter((s) => s && s.zeroGap);
+  if (!watched.length) return [];
+  const runs = [];
+  watched.forEach((s) => {
+    const pts = ((s && s.data) || [])
+      .filter((p) => Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
+      .sort((a, b) => Number(a.x) - Number(b.x));
+    let start = null;
+    for (let i = 0; i < pts.length; i += 1) {
+      const isZero = !(Number(pts[i].y) > 1e-9);
+      if (isZero) {
+        if (start == null) start = Number(pts[i].x);
+      } else if (start != null) {
+        runs.push([start, Number(pts[i - 1].x)]);
+        start = null;
+      }
+    }
+    if (start != null) runs.push([start, Number(pts[pts.length - 1].x)]);
+  });
+  runs.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [a, b] of runs) {
+    const lo = Math.max(a - DAY / 2, minX);
+    const hi = Math.min(b + DAY / 2, maxX);
+    const last = merged[merged.length - 1];
+    if (last && lo <= last.x2) last.x2 = Math.max(last.x2, hi);
+    else merged.push({ x1: lo, x2: hi });
+  }
+  return merged.filter((b) => b.x2 > b.x1);
+}
+
 function formatTooltipDate(x) {
   if (!Number.isFinite(x)) return '';
   if (x > 1e11 && window.FoundersFormat && window.FoundersFormat.dateFull) {

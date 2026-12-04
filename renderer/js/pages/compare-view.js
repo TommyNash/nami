@@ -378,6 +378,8 @@ function paintCompareSectionChart(mount, games, colors, chartDef, toolsHost) {
     id: g.id,
     name: g.title || g.id,
     color: colors[i],
+    // В сравнении дыра только у суммарных игроков. Время на игрока, доход и рейтинг нулём не помечаем.
+    zeroGap: chartDef.seriesKey === 'players',
     data: compareSeriesPoints(g, chartDef.seriesKey)
   }));
   if (!series.some((s) => s.data.length)) {
@@ -400,6 +402,7 @@ function paintCompareSectionChart(mount, games, colors, chartDef, toolsHost) {
     showAvg: false,
     weekendToggle: true,
     showWeekend: true,
+    showZero: true,
     tipNote: false,
     analysis: false,
     dots: false,

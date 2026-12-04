@@ -53,6 +53,9 @@ async function renderWorkspaceMetrics(body, details, period) {
 
   for (const chart of section.charts) {
     const raw = resolveChartSeries(details.seriesGrouped, chart);
-    paintMetricChart(document.getElementById(`mchart-${chart.id}`), raw, chart, chartOpts);
+    paintMetricChart(document.getElementById(`mchart-${chart.id}`), raw, chart, {
+      ...chartOpts,
+      promos: details.promos || []
+    });
   }
 }

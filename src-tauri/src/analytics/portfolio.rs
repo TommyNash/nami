@@ -82,11 +82,38 @@ pub fn list_games(conn: &Connection, period: &str, account_id: Option<&str>) -> 
     // окно в момент сбора, а границы периода сдвигаются каждый день. Поэтому
     // считаем через earn_in_range — он берёт точный бакет, покрывающий месячный
     // и пропорционально режет месячные/MTD данные.
-    let prorated = period == "day" || period == "week";
+    let mut prorated = period == "day" || period == "week";
+    let custom_range = period.starts_with("r:");
     let mut earn_by: HashMap<String, f64> = HashMap::new();
     let mut exact_by: HashMap<String, f64> = HashMap::new();
 
-    if prorated {
+    if custom_range {
+        // Свой промежуток — сумма дневных бакетов внутри дат, не весь месяц,
+        // который этот промежуток пересекает.
+        let mut have_days: HashSet<String> = HashSet::new();
+        for row in &earn_rows {
+            if earn_span_days(&row.1, &row.2) > 1 {
+                continue;
+            }
+            if row.1 < bounds.from_day || row.1 > bounds.to_day {
+                continue;
+            }
+            if let Some(v) = row.3.filter(|v| v.abs() > 1e-9) {
+                *earn_by.entry(row.0.clone()).or_insert(0.0) += v;
+                have_days.insert(row.0.clone());
+                exact_by.insert(row.0.clone(), v);
+            }
+        }
+        let through = earn_stats_through(&earn_rows);
+        let partial = earn_in_range(&earn_rows, &bounds.from_day, &bounds.to_day, through.as_deref());
+        for (id, v) in partial {
+            if have_days.contains(&id) {
+                continue;
+            }
+            earn_by.entry(id).or_insert(v);
+        }
+        prorated = true;
+    } else if prorated {
         let through = earn_stats_through(&earn_rows);
         earn_by = earn_in_range(&earn_rows, &bounds.from_day, &bounds.to_day, through.as_deref());
         for row in &earn_rows {
@@ -98,7 +125,29 @@ pub fn list_games(conn: &Connection, period: &str, account_id: Option<&str>) -> 
         }
     } else {
         for row in select_earnings(&earn_rows, period, &bounds) {
-            *earn_by.entry(row.0).or_insert(0.0) += row.3.unwrap_or(0.0);
+            // null и ноль — «ещё не посчитано», не доход.
+            if let Some(v) = row.3.filter(|v| v.abs() > 1e-9) {
+                *earn_by.entry(row.0.clone()).or_insert(0.0) += v;
+            }
+        }
+        // Текущий месяц без полного бакета: берём MTD или сумму уже посчитанных дней.
+        let open_month = bounds.month_complete != Some(true)
+            && (period == "month" || period.starts_with("m:"));
+        if open_month {
+            let through = earn_stats_through(&earn_rows);
+            let partial =
+                earn_in_range(&earn_rows, &bounds.from_day, &bounds.to_day, through.as_deref());
+            for (id, v) in partial {
+                earn_by.entry(id).or_insert(v);
+            }
+            for row in &earn_rows {
+                if row.1 == bounds.from_day && row.2 == bounds.to_day {
+                    if let Some(v) = row.3.filter(|v| v.abs() > 1e-9) {
+                        exact_by.insert(row.0.clone(), v);
+                    }
+                }
+            }
+            prorated = true;
         }
     }
 
